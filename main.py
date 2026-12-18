@@ -5,13 +5,13 @@ from typing import Any
 
 def create_parser() -> ArgumentParser:
     """创建启动参数解析器。"""
-    parser = ArgumentParser(description="启动Web服务或ARQ后台任务进程")
+    parser = ArgumentParser(description="启动Web服务或ReArq后台任务进程")
     parser.add_argument(
         "start_mode",
         choices=["pro", "dev", "debug", "worker"],
         help=(
             "启动模式: pro=生产Web服务, dev=热重载Web服务, "
-            "debug=单进程Web服务, worker=ARQ后台任务"
+            "debug=单进程Web服务, worker=ReArq后台任务"
         ),
     )
     return parser
@@ -38,14 +38,27 @@ def run_web(start_mode: str) -> None:
 
 
 def main(argv: Sequence[str] | None = None) -> None:
-    """根据启动模式运行Web服务或ARQ worker。"""
+    """根据启动模式运行Web服务或ReArq worker。"""
     args: Namespace = create_parser().parse_args(argv)
     if args.start_mode == "worker":
-        from arq.worker import run_worker
+        from rearq.cli import cli
 
-        from application.worker.Worker import WorkerSettings
+        from application.config.WorkerConfig import WorkerConfig
+        from application.worker import rearq
 
-        run_worker(WorkerSettings)
+        # 导入模块以注册ORM生命周期回调。
+        import application.worker.Worker  # noqa: F401
+
+        cli.main(
+            args=[
+                "application.worker:rearq",
+                "worker",
+                "--with-timer",
+                "--queue",
+                WorkerConfig.queue_name,
+            ],
+            standalone_mode=False,
+        )
         return
     run_web(start_mode=args.start_mode)
 

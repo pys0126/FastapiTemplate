@@ -6,7 +6,7 @@ from datetime import datetime
 from tortoise.models import Model
 from tortoise.functions import Sum
 from typing import Any, Optional, Self
-from tortoise.fields import DatetimeField, BigIntField
+from tortoise.fields import DatetimeField, BigIntField, Field
 from application.initial.BaseEntity import PagingEntity
 
 
@@ -14,13 +14,13 @@ class TortoiseBaseModel(Model):
     """
     Tortoise模型基类
     """
-    id: int = BigIntField(primary_key=True, unique=True, null=False, description="主键")
+    id: Field[int] = BigIntField(pk=True, null=False, description="主键")
     # 更新时间，自动生成
-    update_datetime: datetime = DatetimeField(
+    update_datetime: Field[datetime] = DatetimeField(
         auto_now=True, null=False, description="更新时间"
     )
     # 创建时间，只在第一次创建的时候自动生成
-    create_datetime: datetime = DatetimeField(
+    create_datetime: Field[datetime] = DatetimeField(
         auto_now_add=True, null=False, description="创建时间"
     )
 

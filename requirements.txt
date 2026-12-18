@@ -4,7 +4,9 @@ pyyaml
 redis
 pyjwt
 pymysql
-tortoise-orm==1.1.7
+tortoise-orm==0.20.1
+pydantic<2.11
+async-timeout
 asyncmy
 zmail
 httpx2
@@ -13,4 +15,4 @@ werkzeug
 dbutils
 orjson
 fastadmin
-arq
+rearq[mysql]

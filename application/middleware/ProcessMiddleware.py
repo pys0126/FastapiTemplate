@@ -1,11 +1,9 @@
-from arq.connections import ArqRedis
 from fastapi import Request, Response
 from starlette.background import BackgroundTask, BackgroundTasks
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.requests import ClientDisconnect
-from application.config.WorkerConfig import WorkerConfig
 from application.util.StringUtil import random_uuid
-from application.worker import enqueue_task
+from application.util.RequestLogUtil import write_request_log
 
 # 跳过、允许的请求方法（除开GET）
 SKIP_LOG_METHODS: set[str] = {"OPTIONS"}
@@ -44,14 +42,14 @@ class ProcessMiddleware(BaseHTTPMiddleware):
         try:
             response: Response = await call_next(request)
         except Exception:
-            # 异常请求没有正常响应，仍保留原有的日志入队行为。
+            # 异常请求没有正常响应，仍尝试直接写入请求日志。
             if log_task is not None:
                 await log_task()
             raise
         # 请求头添加请求ID
         response.headers.update({"x-request-id": request_id})
         if log_task is not None:
-            # 在响应发送完成后入队，不让 Redis 往返阻塞普通请求返回。
+            # 在响应发送完成后直接写数据库，不占用ReArq任务记录。
             if response.background is None:
                 response.background = log_task
             else:
@@ -68,21 +66,16 @@ class ProcessMiddleware(BaseHTTPMiddleware):
         请求处理器
         :param request: 请求对象
         :param request_id: 请求ID
-        :return: 响应发送后执行的日志任务；未配置队列时不创建
+        :return: 响应发送后执行的日志写入任务
         """
-        task_pool: ArqRedis | None = getattr(request.app.state, "task_pool", None)
-        if task_pool is None:
-            return None
         # 获取真实请求IP
         request_ip: str = ProcessMiddleware.get_client_ip(request=request)
         request_body: str | None = await ProcessMiddleware.get_request_body(
             request=request
         )
-        # 响应发送后只写入 Redis 队列，数据库操作由独立 ARQ worker 执行。
+        # 请求日志直接写入业务数据库，不进入ReArq队列。
         return BackgroundTask(
-            enqueue_task,
-            task_pool,
-            "write_request_log",
+            write_request_log,
             token=request.headers.get("authorization"),
             request_body=request_body,
             request_ip=request_ip,
@@ -90,8 +83,6 @@ class ProcessMiddleware(BaseHTTPMiddleware):
             url_path=request.url.path,
             query_params=request.url.query or None,
             request_id=request_id,
-            _job_id=f"request-log:{request_id}",
-            _expires=WorkerConfig.job_expires,
         )
 
     @staticmethod

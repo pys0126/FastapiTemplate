@@ -23,7 +23,12 @@ DATABASE_CONFIG: dict = {
         "models": {
             "models": MysqlConfig.models,
             "default_connection": "default"
-        }
+        },
+        # ReArq的任务记录使用独立的Tortoise应用标签。
+        "rearq": {
+            "models": ["rearq.server.models"],
+            "default_connection": "default"
+        },
     },
     "use_tz": False,  # 建议不要开启，不然存储日期时会有很多坑，时区转换在项目中手动处理更稳妥。
     "timezone": "Asia/Shanghai"

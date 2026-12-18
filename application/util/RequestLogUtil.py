@@ -1,17 +1,11 @@
-"""ARQ任务函数。"""
+"""请求日志持久化工具。"""
 
-from typing import Any
-
-from arq import Retry
-
-from application.config.WorkerConfig import WorkerConfig
 from application.service.system.Model import SystemRequestLogModel
-from application.util.LogUtil import write_task_log
+from application.util.LogUtil import write_error_log
 from application.util.TokenUtil import get_user_id
 
 
 async def write_request_log(
-    ctx: dict[str, Any],
     token: str | None,
     request_body: str | None,
     request_ip: str,
@@ -20,7 +14,7 @@ async def write_request_log(
     query_params: str | None,
     request_id: str,
 ) -> None:
-    """将请求日志写入数据库。"""
+    """将请求日志直接写入数据库，不提交到后台任务队列。"""
     try:
         user_id = await get_user_id(token=token) if token else None
         await SystemRequestLogModel.get_or_create(
@@ -35,12 +29,9 @@ async def write_request_log(
             },
         )
     except Exception as exception:
-        write_task_log(
-            task_name=write_request_log.__name__,
-            status="failed",
-            message=(
-                f"request_id={request_id}, try={ctx.get('job_try', 1)}, "
-                f"error={exception}"
-            ),
+        write_error_log(
+            log_message=(
+                f"请求日志写入失败，request_id={request_id}，"
+                f"异常：{type(exception).__name__}: {exception}"
+            )
         )
-        raise Retry(defer=WorkerConfig.retry_delay) from exception

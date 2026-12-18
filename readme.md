@@ -29,11 +29,11 @@
 - **认证鉴权**：基于 JWT、Redis、依赖注入实现登录态校验和当前用户获取。
 - **统一响应和状态码**：通过 `ResponseUtil` 和 `StatusCodeEnum` 规范接口返回结构。
 - **统一异常处理**：自定义 `BasicException` 和全局异常处理器，集中处理业务异常和系统异常。
-- **请求日志**：中间件将请求信息写入 ARQ 队列，由独立 worker 异步写入系统日志表。
+- **请求日志**：中间件在响应完成后直接异步写入系统日志表，不进入 ReArq 任务队列。
 - **异步 ORM**：使用 `tortoise-orm` 连接 MySQL，支持模型化开发和可选自动建表。
 - **Redis 工具封装**：封装缓存、验证码、Token、WebSocket 消息等常见操作。
-- **后台任务**：基于 ARQ 和 Redis，将耗时或可重试任务与 Web 进程隔离。
-- **生产脚本**：内置 `service.sh` 和 `worker.sh`，分别管理 Web 与 ARQ worker。
+- **后台任务**：基于 ReArq 和 Redis，将耗时或可重试任务与 Web 进程隔离；任务管理界面挂载在 `/rearq`。
+- **生产脚本**：内置 `service.sh` 和 `worker.sh`，分别管理 Web 与 ReArq worker。
 
 ## 技术栈
 
@@ -44,7 +44,7 @@
 | ORM | tortoise-orm |
 | 数据库 | MySQL + asyncmy |
 | 缓存 | Redis |
-| 后台任务 | ARQ |
+| 后台任务 | ReArq |
 | 认证 | pyjwt |
 | 后台管理 | fastadmin |
 | 配置 | pyyaml |
@@ -101,14 +101,13 @@ ServerConfig:
   captcha_expire: 300
 
 WorkerConfig:
-  queue_name: 'arq:queue:fastapi-template'
+  queue_name: 'fastapi-template'
   max_jobs: 5
   job_timeout: 10
-  max_tries: 3
-  retry_delay: 2
+  job_retry: 3
+  job_retry_after: 2
   job_expires: 60
   enqueue_timeout: 0.5
-  shutdown_timeout: 10
 
 DatabaseConfig:
   MysqlConfig:
@@ -125,6 +124,9 @@ DatabaseConfig:
     password: ''
     db: 6
 ```
+
+ReArq 使用 MySQL 保存任务和执行结果（`rearq_job`、`rearq_job_results`）。设置
+`auto_create_table: true` 时应用启动会建表；生产环境关闭自动建表时，请先通过数据库部署流程创建这两张表。
 
 `config.yaml` 应作为本地私有配置文件使用，不建议提交到版本库。默认从项目根目录读取；可设置 `APP_CONFIG=/path/to/config.yaml` 使用其他配置文件，支持从任意工作目录启动。`log_dir` 相对路径以项目根目录为基准，也可设为绝对路径；Web 和 worker 共用相同配置。必须设置 `ServerConfig.secret_key`，也可用 `APP_SECRET_KEY` 覆盖；多进程和 worker 应使用相同密钥。
 
@@ -155,6 +157,12 @@ http://127.0.0.1:7878
 
 ```text
 http://127.0.0.1:7878/admin
+```
+
+任务管理：
+
+```text
+http://127.0.0.1:7878/rearq
 ```
 
 默认超级管理员：
@@ -193,7 +201,7 @@ python -m unittest discover -s tests -p 'test_*.py' -v
 ## 生产启动脚本
 
 项目提供 [service.sh](./service.sh) 管理 Web 服务，[worker.sh](./worker.sh)
-复用相同逻辑管理 ARQ worker。生产环境需要依次启动两者：
+复用相同逻辑管理 ReArq worker。生产环境需要依次启动两者：
 
 ```bash
 ./worker.sh start
@@ -226,8 +234,8 @@ PYTHON_BIN=/usr/local/bin/python3 LOG_DIR=/var/log/fastapi ./service.sh start
 APP_CONFIG=/etc/fastapi-template/config.yaml ./worker.sh start
 ```
 
-Web 标准输出保存在 `logs/process.log`，ARQ 标准输出保存在
-`logs/arq-process.log`。
+Web 标准输出保存在 `logs/process.log`，ReArq 标准输出保存在
+`logs/rearq-process.log`。ReArq 的管理页面和 API 位于 `/rearq`，接口文档位于 `/rearq/docs`。
 
 生产部署建议配合 Nginx、Caddy 或其他网关使用，负责 HTTPS、反向代理、静态资源缓存和访问控制。
 
@@ -241,7 +249,7 @@ fastapi-template/
 │   │   ├── DatabaseConfig.py       # MySQL / Redis 配置
 │   │   ├── EmailConfig.py          # 邮件配置
 │   │   ├── ServerConfig.py         # 服务、CORS、Token 等配置
-│   │   ├── WorkerConfig.py         # ARQ 队列、重试和并发配置
+│   │   ├── WorkerConfig.py         # ReArq 队列、重试和并发配置
 │   │   └── __init__.py             # 读取 config.yaml
 │   ├── dependency/                 # 依赖注入
 │   │   └── AuthDependency.py       # Token 解析、登录校验、当前用户
@@ -268,23 +276,23 @@ fastapi-template/
 │   │   ├── LogUtil.py
 │   │   ├── MysqlUtil.py
 │   │   ├── RedisUtil.py
+│   │   ├── RequestLogUtil.py        # 直接持久化请求日志
 │   │   ├── ResponseUtil.py
 │   │   ├── StringUtil.py
 │   │   ├── TimeUtil.py
 │   │   ├── TokenUtil.py
 │   │   └── WebSocketUtil.py
-│   └── worker/                     # ARQ 生产端、任务函数与 worker 配置
+│   └── worker/                     # ReArq 生产端、任务函数与 worker 生命周期
 │       ├── __init__.py
-│       ├── Task.py
 │       └── Worker.py
 ├── docs/                           # 项目截图
 ├── tests/                          # 独立测试目录
 │   ├── __init__.py
 │   └── test_user.py                 # 用户接口测试示例
 ├── config-template.yaml            # 配置模板
-├── main.py                         # Web / ARQ worker 统一启动入口
+├── main.py                         # Web / ReArq worker 统一启动入口
 ├── service.sh                      # Web 服务进程管理脚本
-├── worker.sh                       # ARQ worker 进程管理脚本
+├── worker.sh                       # ReArq worker 进程管理脚本
 ├── requirements.txt                # 依赖列表
 └── readme.md
 ```

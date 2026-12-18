@@ -64,9 +64,6 @@ def write_task_log(
     :param duration: 任务执行耗时（毫秒）
     :return:
     """
-    # 请求日志成功时不逐条写文件，但失败与超时必须保留
-    if task_name == "write_request_log" and status not in {"failed", "timeout"}:
-        return
     log_message: str = f"后台任务[{task_name}] 状态: {status}"
     if duration:
         log_message += f" 耗时: {duration:.2f}ms"
