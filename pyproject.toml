@@ -1,0 +1,26 @@
+[project]
+name = "fastapi-template"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+    "async-timeout",
+    "asyncmy",
+    "dbutils",
+    "fastapi[all]",
+    "fastadmin",
+    "httpx2",
+    "loguru",
+    "orjson",
+    "pydantic<2.11",
+    "pyjwt",
+    "pymysql",
+    "python-dotenv",
+    "rearq[mysql]",
+    "redis",
+    "tortoise-orm==0.20.1",
+    "werkzeug",
+    "zmail",
+]
+
+[tool.uv]
+package = false

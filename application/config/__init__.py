@@ -1,31 +1,72 @@
+"""从项目根目录的 .env 加载并校验应用配置。"""
+
 import os
 from pathlib import Path
-import yaml
 
-# 默认配置与代码同处项目目录；显式路径相对启动时的工作目录解析。
-PROJECT_ROOT: Path = Path(__file__).resolve().parents[2]
-YAML_PATH: Path = Path(
-    os.environ.get("APP_CONFIG", PROJECT_ROOT / "config.yaml")
-).expanduser().resolve()
+from dotenv import load_dotenv
 
-try:
-    with YAML_PATH.open(encoding="utf-8") as file:
-        YAML_CONTENT = yaml.safe_load(file)
-except FileNotFoundError as exc:
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+ENV_PATH = PROJECT_ROOT / ".env"
+
+if not ENV_PATH.is_file():
     raise FileNotFoundError(
-        f"配置文件不存在: {YAML_PATH}；请从 config-template.yaml 创建配置，或设置 APP_CONFIG"
-    ) from exc
-except yaml.YAMLError as exc:
-    raise ValueError(f"配置文件 YAML 格式错误: {YAML_PATH}") from exc
+        f"配置文件不存在: {ENV_PATH}；请先运行 ./manage.sh init 并填写配置"
+    )
 
-if not isinstance(YAML_CONTENT, dict):
-    raise ValueError(f"配置文件必须是 YAML 映射: {YAML_PATH}")
+# 正式部署注入的环境变量优先于本地 .env；不解析其他配置文件。
+load_dotenv(dotenv_path=ENV_PATH, override=False, interpolate=False)
+
+
+def required_env(name: str) -> str:
+    """读取必填配置；缺失或空值时给出明确提示。"""
+    value = os.environ.get(name, "")
+    if not value.strip():
+        raise ValueError(f"请在项目根目录 .env 中配置 {name}")
+    return value
+
+
+def optional_env(name: str, default: str = "") -> str:
+    """读取可选配置。"""
+    return os.environ.get(name, default)
+
+
+def required_int(name: str) -> int:
+    """读取必填整数配置。"""
+    value = required_env(name)
+    try:
+        return int(value.strip())
+    except ValueError as exc:
+        raise ValueError(f".env 配置 {name} 必须是整数") from exc
+
+
+def required_float(name: str) -> float:
+    """读取必填浮点数配置。"""
+    value = required_env(name)
+    try:
+        return float(value.strip())
+    except ValueError as exc:
+        raise ValueError(f".env 配置 {name} 必须是数字") from exc
+
+
+def required_bool(name: str) -> bool:
+    """读取必填布尔配置。"""
+    value = required_env(name).strip().lower()
+    if value in {"true", "1", "yes", "on"}:
+        return True
+    if value in {"false", "0", "no", "off"}:
+        return False
+    raise ValueError(f".env 配置 {name} 必须为 true 或 false")
+
+
+def required_csv(name: str) -> list[str]:
+    """读取逗号分隔的列表配置。"""
+    return [item.strip() for item in required_env(name).split(",") if item.strip()]
+
 
 # 项目名称
-PROJECT_NAME: str = YAML_CONTENT.get("ProjectName", "TestSystem")
+PROJECT_NAME: str = required_env("PROJECT_NAME")
 
 # Redis Key配置
-CAPTCHA_KEY: str = "fastapi:captcha:"  # 验证码Key
-TOKEN_KEY: str = "fastapi:token:"  # Token Key
-
-WEBSOCKET_KEY: str = "fastapi:webosocket:"  # WebScoket Key
+CAPTCHA_KEY: str = "fastapi:captcha:"
+TOKEN_KEY: str = "fastapi:token:"
+WEBSOCKET_KEY: str = "fastapi:websocket:"

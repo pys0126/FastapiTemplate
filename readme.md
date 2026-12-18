@@ -33,7 +33,7 @@
 - **异步 ORM**：使用 `tortoise-orm` 连接 MySQL，支持模型化开发和可选自动建表。
 - **Redis 工具封装**：封装缓存、验证码、Token、WebSocket 消息等常见操作。
 - **后台任务**：基于 ReArq 和 Redis，将耗时或可重试任务与 Web 进程隔离；任务管理界面挂载在 `/rearq`。
-- **生产脚本**：内置 `service.sh` 和 `worker.sh`，分别管理 Web 与 ReArq worker。
+- **进程管理**：通过 `manage.sh` 分别管理 Web 服务与 ReArq worker。
 
 ## 技术栈
 
@@ -47,104 +47,59 @@
 | 后台任务 | ReArq |
 | 认证 | pyjwt |
 | 后台管理 | fastadmin |
-| 配置 | pyyaml |
+| 配置 | `.env` / python-dotenv |
 | 日志 | loguru |
 | 邮件 | zmail |
 | 序列化 | orjson |
 | WebSocket | Starlette WebSocket |
 | 接口测试 | FastAPI TestClient / httpx2 |
 
-完整依赖见 [requirements.txt](./requirements.txt)。
+依赖在 [pyproject.toml](./pyproject.toml) 中声明，并由 [uv.lock](./uv.lock) 锁定。
 
 ## 环境要求
 
 - Python `>= 3.12`
 - MySQL
 - Redis
-- 推荐使用 `venv` 或 `conda`、`uv` 隔离环境
+- `uv` 包管理器
 
 ## 快速开始
 
-### 1. 创建虚拟环境
+### 1. 安装依赖并创建本地配置
 
 ```bash
-python -m venv venv
-source venv/bin/activate
-# Windows 可使用：
-# venv\Scripts\activate
+./manage.sh init
+./manage.sh sync
 ```
 
-### 2. 安装依赖
+`./manage.sh init` 只会在 `.env` 不存在时创建它，不会覆盖已有配置。编辑根目录 `.env`，填写 MySQL 数据库名、用户名和密码、`SECRET_KEY`、初始管理员密码。Redis 默认连接本机；邮箱配置 `EMAIL_FROM` 和 `EMAIL_PASSWORD` 可同时留空。
 
-```bash
-pip install -r requirements.txt
-```
+完整配置项及逐项说明见 [.env.example](./.env.example)。
 
-### 3. 创建配置文件
+`SECRET_KEY` 可使用 `python3 -c 'import secrets; print(secrets.token_urlsafe(32))'` 生成。`.env` 已加入 Git 忽略规则，不要把它提交或打进发布包。
 
-```bash
-cp config-template.yaml config.yaml
-```
+依赖源由 `.env` 中的 `UV_DEFAULT_INDEX` 指定。修改依赖源后运行 `./manage.sh lock` 更新锁文件，再运行 `./manage.sh sync`；日常安装使用已锁定的依赖。
 
-然后按实际环境修改 `config.yaml`：
-
-```yaml
-ProjectName: 'YouProjectName'
-
-ServerConfig:
-  host: '0.0.0.0'
-  port: 7878
-  workers: 1
-  log_dir: 'logs'
-  token_expire: 604800
-  secret_key: "your-secret-key"
-  captcha_expire: 300
-
-WorkerConfig:
-  queue_name: 'fastapi-template'
-  max_jobs: 5
-  job_timeout: 10
-  job_retry: 3
-  job_retry_after: 2
-  job_expires: 60
-  enqueue_timeout: 0.5
-
-DatabaseConfig:
-  MysqlConfig:
-    host: '127.0.0.1'
-    port: 3306
-    database_name: 'test_project'
-    username: 'root'
-    password: 'root'
-    auto_create_table: false
-
-  RedisConfig:
-    host: '127.0.0.1'
-    port: 6379
-    password: ''
-    db: 6
-```
+应用启动时从项目根目录 `.env` 加载配置；缺少文件或必填项时会明确报错。
 
 ReArq 使用 MySQL 保存任务和执行结果（`rearq_job`、`rearq_job_results`）。设置
 `auto_create_table: true` 时应用启动会建表；生产环境关闭自动建表时，请先通过数据库部署流程创建这两张表。
 
-`config.yaml` 应作为本地私有配置文件使用，不建议提交到版本库。默认从项目根目录读取；可设置 `APP_CONFIG=/path/to/config.yaml` 使用其他配置文件，支持从任意工作目录启动。`log_dir` 相对路径以项目根目录为基准，也可设为绝对路径；Web 和 worker 共用相同配置。必须设置 `ServerConfig.secret_key`，也可用 `APP_SECRET_KEY` 覆盖；多进程和 worker 应使用相同密钥。
+Web 与 worker 从同一个 `.env` 读取配置，密钥和数据库连接保持一致。相对 `LOG_DIR` 路径以项目根目录为基准。
 
-生产环境可用 `python -c 'import secrets; print(secrets.token_urlsafe(32))'` 生成密钥，并妥善保管；不要沿用模板中的示例值。
-
-### 4. 启动项目
+### 2. 启动项目
 
 开发模式：
 
 ```bash
-python main.py dev
+./manage.sh web start dev
 ```
 
 生产模式：
 
 ```bash
-python main.py worker
-python main.py pro
+./manage.sh worker start
+./manage.sh web start pro
 ```
 
 访问地址：
@@ -165,14 +120,7 @@ http://127.0.0.1:7878/admin
 http://127.0.0.1:7878/rearq
 ```
 
-默认超级管理员：
-
-```text
-用户名：admin
-密码：admin
-```
-
-首次启动且用户表为空时，系统会自动创建初始管理员用户。
+初始超级管理员账号由 `.env` 的 `SUPER_ADMIN_USERNAME` 和 `SUPER_ADMIN_PASSWORD` 决定；首次启动且用户表为空时，系统会创建该用户。
 
 ## 接口测试
 
@@ -193,49 +141,45 @@ tests/test_user.py
 从项目根目录运行全部测试：
 
 ```bash
-python -m unittest discover -s tests -p 'test_*.py' -v
+./manage.sh run python -m unittest discover -s tests -p 'test_*.py' -v
 ```
 
-在 PyCharm、VS Code 等 IDE 中直接运行测试文件时，需保证项目根目录在 Python 的模块搜索路径中。配置文件读取与模块扫描不依赖运行时的工作目录。
+在 PyCharm、VS Code 等 IDE 中直接运行测试文件时，需保证项目根目录在 Python 的模块搜索路径中。应用配置固定从项目根目录 `.env` 读取，不依赖运行时的工作目录。
 
 ## 生产启动脚本
 
-项目提供 [service.sh](./service.sh) 管理 Web 服务，[worker.sh](./worker.sh)
-复用相同逻辑管理 ReArq worker。生产环境需要依次启动两者：
+项目通过 [manage.sh](./manage.sh) 管理 Web 服务和 ReArq worker。生产环境先启动 worker，再启动 Web：
 
 ```bash
-./worker.sh start
-./service.sh start
+./manage.sh worker start
+./manage.sh web start pro
 ```
 
 常用命令：
 
 ```bash
-./service.sh start     # 启动
-./service.sh stop      # 优雅停止
-./service.sh kill      # 强制结束
-./service.sh restart   # 重启
-./service.sh status    # 查看状态
-./service.sh logs      # 实时查看日志
+./manage.sh web start dev       # 启动开发 Web
+./manage.sh web stop            # 优雅停止 Web
+./manage.sh web kill            # 强制停止 Web
+./manage.sh web restart pro     # 以生产模式重启 Web
+./manage.sh web status          # 查看 Web 状态
+./manage.sh web logs            # 查看 Web 输出
+./manage.sh worker start        # 启动 worker
+./manage.sh worker stop         # 停止 worker
+./manage.sh worker status       # 查看 worker 状态
+./manage.sh worker logs         # 查看 worker 输出
 ```
 
-脚本按以下顺序选择 Python：`PYTHON_BIN`、`.venv/bin/python`、
-`venv/bin/python`、系统 `python3`。也可以使用 uv：
+启动脚本使用 `uv sync --locked` 安装锁定依赖，再用 `uv run --locked` 启动进程。脚本会各自保存 Web/worker 的 PID 和运行输出；项目日志位于 `.env` 指定的 `LOG_DIR` 中，默认是项目根目录的 `logs/`。
+
+可通过 `UV_BIN` 指定 uv 可执行文件；`UV_DEFAULT_INDEX`、`STOP_TIMEOUT` 和 `LOG_LINES` 可通过环境变量覆盖 `.env` 中的索引或脚本默认值。
 
 ```bash
-RUNNER=uv ./service.sh start
-RUNNER=uv ./worker.sh start
+UV_DEFAULT_INDEX=https://pypi.org/simple ./manage.sh web start pro
 ```
 
-可通过环境变量覆盖默认配置：
-
-```bash
-PYTHON_BIN=/usr/local/bin/python3 LOG_DIR=/var/log/fastapi ./service.sh start
-APP_CONFIG=/etc/fastapi-template/config.yaml ./worker.sh start
-```
-
-Web 标准输出保存在 `logs/process.log`，ReArq 标准输出保存在
-`logs/rearq-process.log`。ReArq 的管理页面和 API 位于 `/rearq`，接口文档位于 `/rearq/docs`。
+Web 标准输出保存在 `${LOG_DIR}/process.log`，ReArq 标准输出保存在
+`${LOG_DIR}/rearq-process.log`。ReArq 的管理页面和 API 位于 `/rearq`，接口文档位于 `/rearq/docs`。
 
 生产部署建议配合 Nginx、Caddy 或其他网关使用，负责 HTTPS、反向代理、静态资源缓存和访问控制。
 
@@ -250,7 +194,7 @@ fastapi-template/
 │   │   ├── EmailConfig.py          # 邮件配置
 │   │   ├── ServerConfig.py         # 服务、CORS、Token 等配置
 │   │   ├── WorkerConfig.py         # ReArq 队列、重试和并发配置
-│   │   └── __init__.py             # 读取 config.yaml
+│   │   └── __init__.py             # 读取并校验根目录 .env
 │   ├── dependency/                 # 依赖注入
 │   │   └── AuthDependency.py       # Token 解析、登录校验、当前用户
 │   ├── exception/                  # 异常体系
@@ -289,11 +233,13 @@ fastapi-template/
 ├── tests/                          # 独立测试目录
 │   ├── __init__.py
 │   └── test_user.py                 # 用户接口测试示例
-├── config-template.yaml            # 配置模板
-├── main.py                         # Web / ReArq worker 统一启动入口
-├── service.sh                      # Web 服务进程管理脚本
-├── worker.sh                       # ReArq worker 进程管理脚本
-├── requirements.txt                # 依赖列表
+├── manage.sh                       # uv 驱动的 Web / worker 进程及依赖管理
+├── pyproject.toml                  # 项目依赖声明
+├── uv.lock                         # 锁定依赖版本
+├── .python-version                 # uv 使用的 Python 版本
+├── .env                            # 本地配置，Git 忽略
+├── .env.example                    # 带逐项注释的配置示例
+├── main.py                         # Web / ReArq worker 启动入口
 └── readme.md
 ```
 
@@ -477,37 +423,37 @@ Redis 可用于跨进程消息同步，适合多 worker 场景下的通知推送
 开发启动：
 
 ```bash
-python main.py dev
+./manage.sh web start dev
 ```
 
 生产启动：
 
 ```bash
-python main.py pro
+./manage.sh web start pro
 ```
 
 后台进程启动：
 
 ```bash
-./service.sh start
+./manage.sh web start pro
 ```
 
 查看后台进程：
 
 ```bash
-./service.sh status
+./manage.sh web status
 ```
 
 运行接口测试：
 
 ```bash
-python -m unittest discover -s tests -p 'test_*.py' -v
+./manage.sh run python -m unittest discover -s tests -p 'test_*.py' -v
 ```
 
 停止后台进程：
 
 ```bash
-./service.sh stop
+./manage.sh web stop
 ```
 
 ## 开发建议
@@ -515,7 +461,7 @@ python -m unittest discover -s tests -p 'test_*.py' -v
 - 新业务优先按 `service/<module>/Controller.py`、`Logic.py`、`Model.py` 组织。
 - 控制器只处理 HTTP 层逻辑，复杂业务放在 `Logic`。
 - ORM 字段建议补充 `description`，便于后台管理自动生成中文列名。
-- 配置项统一放入 `config.yaml`，不要在业务代码中硬编码。
+- 配置项统一放入项目根目录 `.env`，不要在业务代码中硬编码。
 - 业务错误优先使用 `BasicException` 和 `StatusCodeEnum`。
 - 涉及用户态的接口优先复用 `AuthDependency.py` 中的依赖。
 - 新增接口测试放在根目录 `tests/` 下，IDE 运行时将工作目录设置为项目根目录。
@@ -523,7 +469,7 @@ python -m unittest discover -s tests -p 'test_*.py' -v
 
 ## 注意事项
 
-- `config.yaml` 包含数据库、Redis、密钥、邮箱等敏感配置，不应提交到仓库。
+- `.env` 包含数据库、Redis、密钥、邮箱等配置，已加入 Git 忽略规则，不应提交到仓库。
 - `fastadmin` 是第三方后台库，项目通过 `BaseAdmin` 做了适配封装，尽量避免直接修改三方库源码。
 - 多 worker 模式下，依赖内存状态的逻辑需要谨慎，建议通过 Redis 或数据库共享状态。
 - 如果部署在反向代理后面，请正确传递 `X-Forwarded-For`，请求日志会优先读取该字段作为客户端 IP。

@@ -1,10 +1,12 @@
 """
 邮箱配置
 """
-from application.config import YAML_CONTENT
+from application.config import optional_env
 
 
 class EmailConfig:
-    EMAIL_CONFIG: dict = YAML_CONTENT.get("EmailConfig") or {}
-    email_from: str = EMAIL_CONFIG.get("email_from", "")  # 发件人邮箱
-    email_password: str = EMAIL_CONFIG.get("email_password", "")  # 发件人邮箱密码/授权码
+    email_from: str = optional_env("EMAIL_FROM")
+    email_password: str = optional_env("EMAIL_PASSWORD")
+
+    if bool(email_from.strip()) != bool(email_password.strip()):
+        raise ValueError(".env 中 EMAIL_FROM 与 EMAIL_PASSWORD 必须同时填写或同时留空")

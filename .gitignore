@@ -1,5 +1,7 @@
 .idea/
 venv/
+.venv/
+.env
 config.yaml
 **/__pycache__/
 .vscode/

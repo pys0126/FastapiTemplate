@@ -2,23 +2,16 @@
 ReArq后台任务配置
 """
 
-from application.config import YAML_CONTENT
+from application.config import required_env, required_float, required_int
 
 
 class WorkerConfig:
     """ReArq后台任务配置。"""
 
-    WORKER_CONFIG: dict = YAML_CONTENT.get("WorkerConfig", {})
-
-    queue_name: str = WORKER_CONFIG.get("queue_name", "fastapi-template")
-    max_jobs: int = max(1, int(WORKER_CONFIG.get("max_jobs", 5)))
-    job_timeout: float = max(0.1, float(WORKER_CONFIG.get("job_timeout", 10)))
-    job_retry: int = max(
-        1, int(WORKER_CONFIG.get("job_retry", WORKER_CONFIG.get("max_tries", 3)))
-    )
-    job_retry_after: int = max(
-        1,
-        int(WORKER_CONFIG.get("job_retry_after", WORKER_CONFIG.get("retry_delay", 2))),
-    )
-    job_expires: int = max(1, int(WORKER_CONFIG.get("job_expires", 60)))
-    enqueue_timeout: float = max(0.1, float(WORKER_CONFIG.get("enqueue_timeout", 0.5)))
+    queue_name: str = required_env("REARQ_QUEUE_NAME")
+    max_jobs: int = max(1, required_int("REARQ_MAX_JOBS"))
+    job_timeout: float = max(0.1, required_float("REARQ_JOB_TIMEOUT"))
+    job_retry: int = max(1, required_int("REARQ_JOB_RETRY"))
+    job_retry_after: int = max(1, required_int("REARQ_JOB_RETRY_AFTER"))
+    job_expires: int = max(1, required_int("REARQ_JOB_EXPIRES"))
+    enqueue_timeout: float = max(0.1, required_float("REARQ_ENQUEUE_TIMEOUT"))
