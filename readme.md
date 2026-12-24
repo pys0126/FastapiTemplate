@@ -26,8 +26,9 @@
 - **模块化服务目录**：每个业务模块独立放在 `application/service/<module>/` 下，便于扩展和维护。
 - **自动注册机制**：路由、异常、中间件、后台管理按目录约定自动加载，减少重复配置。
 - **后台管理**：基于 `fastadmin` 集成后台管理能力，并封装 `BaseAdmin`，支持读取 ORM 字段 `description` 作为后台列名。
-- **认证鉴权**：基于 JWT、Redis、依赖注入实现登录态校验和当前用户获取。
+- **认证鉴权**：基于 JWT、Redis、依赖注入实现登录态校验和当前用户获取；密码使用 bcrypt 加盐哈希，登录失败带限流保护，支持 `Bearer` Token 与退出登录。
 - **统一响应和状态码**：通过 `ResponseUtil` 和 `StatusCodeEnum` 规范接口返回结构。
+- **日志脱敏**：请求日志自动跳过登录/注册等敏感路径，并对密码、Token、验证码等字段脱敏。
 - **统一异常处理**：自定义 `BasicException` 和全局异常处理器，集中处理业务异常和系统异常。
 - **请求日志**：中间件在响应完成后直接异步写入系统日志表，不进入 ReArq 任务队列。
 - **异步 ORM**：使用 `tortoise-orm` 连接 MySQL，支持模型化开发和可选自动建表。
@@ -470,7 +471,7 @@ Redis 可用于跨进程消息同步，适合多 worker 场景下的通知推送
 
 `up` 按版本号升序执行，可用 `--target <版本号>` 只执行到指定版本。已应用过的迁移文件被修改时会拒绝继续执行，需要先核对数据库。MySQL 中的 DDL 会隐式提交事务，无法整体回滚，重要变更前请先备份数据。
 
-项目自带基线迁移 `migration/migrations/20261224000000_baseline.sql`，会创建内置的用户表和请求/响应日志表。已有数据库可执行 `./migrate.sh baseline` 标记为已应用，再通过 `new` 创建后续迁移。ReArq 任务记录表仍由 `MYSQL_AUTO_CREATE_TABLE` 控制，首次部署请提前建表或开启自动建表。
+迁移脚本由各产品项目通过 `./migrate.sh new <name>` 自行创建，位于 `migration/migrations/`，该目录已在 `.gitignore` 中排除，不随模板提交。已有数据库可执行 `./migrate.sh baseline` 将当前迁移标记为已应用。ReArq 任务记录表仍由 `MYSQL_AUTO_CREATE_TABLE` 控制，首次部署请提前建表或开启自动建表。
 
 迁移目录默认是 `migration/migrations/`，可通过 `.env` 或环境变量 `MIGRATION_DIR` 覆盖。
 

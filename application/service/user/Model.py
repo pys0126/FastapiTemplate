@@ -10,7 +10,7 @@ class UserModel(TortoiseBaseModel):
         max_length=16, null=True, unique=True, description="用户名"
     )
     nickname: Field[str] = CharField(max_length=8, null=True, description="昵称")
-    password: Field[str] = CharField(max_length=40, null=True, description="密码")
+    password: Field[str] = CharField(max_length=255, null=True, description="密码哈希")
     avatar: Field[str] = TextField(null=False,
                             default="https://c-ssl.duitang.com/uploads/blog/202206/12/20220612164733_72d8b.jpg",
                             description="头像URL")

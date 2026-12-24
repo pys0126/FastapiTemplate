@@ -2,8 +2,8 @@
 字符串工具包
 """
 import hashlib
-import random
 import re
+import secrets
 import base64
 import urllib.parse
 from urllib.parse import urlparse
@@ -143,11 +143,7 @@ def is_valid_phone_number(phone_number: str) -> bool:
 
 def generate_verification_code() -> str:
     """
-    生成6位随机数字验证码
+    使用安全随机数生成6位数字验证码
     :return:
     """
-    code: str = ""
-    for _ in range(6):
-        digit = random.randint(0, 9)
-        code += str(digit)
-    return code
+    return "".join(str(secrets.randbelow(10)) for _ in range(6))

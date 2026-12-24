@@ -1,7 +1,7 @@
 from uuid import UUID
 from application.initial.BaseAdmin import BaseAdmin
 from application.service.user.Model import UserModel
-from application.service.user.Util import encode_password
+from application.service.user.Util import encode_password, verify_password
 from fastadmin import register, WidgetType
 
 
@@ -47,9 +47,12 @@ class UserAdmin(BaseAdmin):
         :return:
         """
         user_model: UserModel = await self.model_cls.filter(username=username,
-                                                            password=encode_password(password=password),
                                                             is_superuser=True).first()
-        return user_model.id if user_model else None
+        if user_model is None or user_model.is_disabled:
+            return None
+        if not verify_password(password, user_model.password):
+            return None
+        return user_model.id
 
     async def change_password(self, id: UUID | int, password: str) -> None:
         """

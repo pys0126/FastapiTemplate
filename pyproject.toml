@@ -20,6 +20,7 @@ dependencies = [
     "tortoise-orm==0.20.1",
     "werkzeug",
     "zmail",
+    "bcrypt>=5.1.0",
 ]
 
 [tool.uv]

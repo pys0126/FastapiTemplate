@@ -58,6 +58,14 @@ def required_bool(name: str) -> bool:
     raise ValueError(f".env 配置 {name} 必须为 true 或 false")
 
 
+def optional_bool(name: str, default: bool = False) -> bool:
+    """读取可选布尔配置；未配置时返回默认值。"""
+    value = os.environ.get(name, "").strip().lower()
+    if not value:
+        return default
+    return value in {"true", "1", "yes", "on"}
+
+
 def required_csv(name: str) -> list[str]:
     """读取逗号分隔的列表配置。"""
     return [item.strip() for item in required_env(name).split(",") if item.strip()]
@@ -70,3 +78,7 @@ PROJECT_NAME: str = required_env("PROJECT_NAME")
 CAPTCHA_KEY: str = "fastapi:captcha:"
 TOKEN_KEY: str = "fastapi:token:"
 WEBSOCKET_KEY: str = "fastapi:websocket:"
+LOGIN_FAIL_KEY: str = "fastapi:login:fail:"
+# 同一用户名连续登录失败上限与统计窗口（秒）
+LOGIN_MAX_FAIL: int = 5
+LOGIN_FAIL_EXPIRE: int = 900

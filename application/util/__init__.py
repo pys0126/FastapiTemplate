@@ -69,15 +69,17 @@ async def create_initial_user() -> None:
     创建初始用户
     :return:
     """
+    from application.config.ServerConfig import ServerConfig
     from application.service.user.Util import encode_password
     from application.service.user.Model import UserModel
+    if await UserModel.all().count() > 0:
+        return
     user_model: UserModel = UserModel(
-        username="admin",
-        password=encode_password("admin123"),
+        username=ServerConfig.super_admin_username,
+        password=encode_password(ServerConfig.super_admin_password),
         nickname="初始超级用户",
         is_disabled=False,
         is_employee=True,
         is_superuser=True
     )
-    if await UserModel.all().count() == 0:
-        await user_model.save()
+    await user_model.save()

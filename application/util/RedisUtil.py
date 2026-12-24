@@ -131,6 +131,19 @@ class RedisUtil:
         """只清除已发送的版本，避免覆盖期间删掉更新的通知。"""
         await self.redis_client.eval(_HASH_DELETE_IF_VALUE, 1, key, field, value)
 
+    async def increase_value(self, key: str, ex: int) -> int:
+        """
+        原子自增计数并刷新过期时间，用于登录失败次数等限流场景
+        :param key: 键名
+        :param ex: 过期时间（秒）
+        :return: 自增后的计数
+        """
+        async with self.redis_client.pipeline(transaction=True) as pipeline:
+            await pipeline.incr(key)
+            await pipeline.expire(key, ex)
+            result = await pipeline.execute()
+        return int(result[0])
+
     async def get_value(self, key: str) -> Optional[str]:
         """
         获取缓存值

@@ -25,8 +25,9 @@ class StatusCodeEnum(Enum):
     # 权限相关
     AUTHORITY_ERROR = (4030, "无权限访问")
     CAPTCHA_ERROR = (4031, "验证码错误")
-    PASSWORD_ERROR = (4032, "密码错误")
+    PASSWORD_ERROR = (4032, "用户名或密码错误")
     USER_DISABLED = (4033, "该用户已被封禁")
+    LOGIN_TOO_MANY_ERROR = (4034, "登录失败次数过多，请稍后再试")
 
     NOT_FOUND_ERROR = (4040, "未找到")
     USER_NOT_REGISTERED = (4041, "该用户未注册")

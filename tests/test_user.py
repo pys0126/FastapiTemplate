@@ -8,10 +8,11 @@ from unittest.mock import AsyncMock, patch
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from application.dependency.AuthDependency import get_current_user
+from application.dependency.AuthDependency import get_current_user, verify_token
 from application.service.user.Controller import router
 from application.service.user import Logic
 from application.service.user.Entity import UserAdd, UserLogin
+from application.service.user.Util import verify_password
 from application.service.user.Model import UserModel
 from application.initial.BaseEnum import StatusCodeEnum
 from application.exception.BasicException import BasicException
@@ -94,6 +95,18 @@ class UserControllerTest(unittest.TestCase):
 
         self.assertEqual(response.status_code, 422)
         register.assert_not_awaited()
+
+    def test_logout_clears_current_session(self) -> None:
+        """退出登录清除当前用户会话。"""
+        self.test_app.dependency_overrides[verify_token] = lambda: 42
+        with patch(
+            "application.service.user.Controller.clear_token",
+            new_callable=AsyncMock,
+        ) as clear_token:
+            response = self.client.post("/user/logout")
+
+        self.assertEqual(response.status_code, 200)
+        clear_token.assert_awaited_once_with(user_id=42)
 
     def test_register_requires_username(self) -> None:
         """注册必须提供用户名。"""
@@ -181,13 +194,14 @@ class UserLogicTest(unittest.IsolatedAsyncioTestCase):
             await Logic.register(user_add)
 
         exists.assert_awaited_once_with(username="tester")
-        create.assert_awaited_once_with(
-            username="tester",
-            nickname="测试用户",
-            password=Logic.encode_password("abc123"),
-            avatar="https://example.com/avatar.png",
-            intro="个人简介",
-        )
+        create.assert_awaited_once()
+        stored = create.await_args.kwargs
+        self.assertEqual(stored["username"], "tester")
+        self.assertEqual(stored["nickname"], "测试用户")
+        self.assertEqual(stored["avatar"], "https://example.com/avatar.png")
+        self.assertEqual(stored["intro"], "个人简介")
+        self.assertTrue(verify_password("abc123", stored["password"]))
+        self.assertNotEqual(stored["password"], "abc123")
         self.assertEqual(user_add.password, "abc123")
 
     async def test_register_rejects_duplicate_username(self) -> None:
@@ -206,18 +220,85 @@ class UserLogicTest(unittest.IsolatedAsyncioTestCase):
     async def test_login_queries_username_only(self) -> None:
         """使用用户名检索并核对密码后生成 Token。"""
         user_login = UserLogin(username="tester", password="abc123")
-        user_model = SimpleNamespace(id=42, password=Logic.encode_password("abc123"))
+        user_model = SimpleNamespace(
+            id=42, password=Logic.encode_password("abc123"), is_disabled=False
+        )
         with (
             patch("application.service.user.Logic.UserModel.filter") as filter_user,
             patch("application.service.user.Logic.generate_token", new_callable=AsyncMock, return_value="test-token") as token,
+            patch("application.service.user.Logic.redis_util") as redis_util,
         ):
+            redis_util.get_value = AsyncMock(return_value=None)
+            redis_util.delete_by_key = AsyncMock()
             filter_user.return_value.first = AsyncMock(return_value=user_model)
             result = await Logic.login(user_login)
 
         self.assertEqual(result, "test-token")
         filter_user.assert_called_once_with(username="tester")
         token.assert_awaited_once_with(user_id=42)
+        redis_util.delete_by_key.assert_awaited_once()
         self.assertEqual(user_login.password, "abc123")
+
+    async def test_login_uses_same_error_for_unknown_user_and_wrong_password(self) -> None:
+        """用户名不存在与密码错误返回相同提示，避免枚举用户。"""
+        with (
+            patch("application.service.user.Logic.UserModel.filter") as filter_user,
+            patch("application.service.user.Logic.redis_util") as redis_util,
+        ):
+            redis_util.get_value = AsyncMock(return_value=None)
+            redis_util.increase_value = AsyncMock(return_value=1)
+            filter_user.return_value.first = AsyncMock(return_value=None)
+            with self.assertRaises(BasicException) as unknown_error:
+                await Logic.login(UserLogin(username="ghost", password="abc123"))
+
+        self.assertEqual(unknown_error.exception.status_code, StatusCodeEnum.PASSWORD_ERROR)
+        redis_util.increase_value.assert_awaited_once()
+
+        user_model = SimpleNamespace(
+            id=42, password=Logic.encode_password("other123"), is_disabled=False
+        )
+        with (
+            patch("application.service.user.Logic.UserModel.filter") as filter_user,
+            patch("application.service.user.Logic.redis_util") as redis_util,
+        ):
+            redis_util.get_value = AsyncMock(return_value=None)
+            redis_util.increase_value = AsyncMock(return_value=1)
+            filter_user.return_value.first = AsyncMock(return_value=user_model)
+            with self.assertRaises(BasicException) as wrong_error:
+                await Logic.login(UserLogin(username="tester", password="abc123"))
+
+        self.assertEqual(wrong_error.exception.status_code, StatusCodeEnum.PASSWORD_ERROR)
+
+    async def test_login_rejects_disabled_user_after_password_check(self) -> None:
+        """禁用用户密码正确时拒绝登录。"""
+        user_model = SimpleNamespace(
+            id=42, password=Logic.encode_password("abc123"), is_disabled=True
+        )
+        with (
+            patch("application.service.user.Logic.UserModel.filter") as filter_user,
+            patch("application.service.user.Logic.redis_util") as redis_util,
+            patch("application.service.user.Logic.generate_token", new_callable=AsyncMock) as token,
+        ):
+            redis_util.get_value = AsyncMock(return_value=None)
+            filter_user.return_value.first = AsyncMock(return_value=user_model)
+            with self.assertRaises(BasicException) as error:
+                await Logic.login(UserLogin(username="tester", password="abc123"))
+
+        self.assertEqual(error.exception.status_code, StatusCodeEnum.USER_DISABLED)
+        token.assert_not_awaited()
+
+    async def test_login_locks_after_repeated_failures(self) -> None:
+        """连续失败达到上限后直接拒绝，不再查询用户。"""
+        with (
+            patch("application.service.user.Logic.UserModel.filter") as filter_user,
+            patch("application.service.user.Logic.redis_util") as redis_util,
+        ):
+            redis_util.get_value = AsyncMock(return_value="5")
+            with self.assertRaises(BasicException) as error:
+                await Logic.login(UserLogin(username="tester", password="abc123"))
+
+        self.assertEqual(error.exception.status_code, StatusCodeEnum.LOGIN_TOO_MANY_ERROR)
+        filter_user.assert_not_called()
 
 if __name__ == "__main__":
     unittest.main()

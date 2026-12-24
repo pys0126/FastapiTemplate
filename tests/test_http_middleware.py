@@ -1,19 +1,20 @@
 """普通 HTTP 请求的鉴权与日志开销测试。"""
 
-import asyncio
 import unittest
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from fastapi import Depends, FastAPI, Request
-from fastapi.responses import PlainTextResponse
 from fastapi.testclient import TestClient
-from starlette.background import BackgroundTask
 
 from application.dependency.AuthDependency import verify_token
 from application.exception.BasicException import BasicException
 from application.initial.BaseEnum import StatusCodeEnum
 from application.middleware.PermissionMiddleware import PermissionMiddleware
-from application.middleware.ProcessMiddleware import ProcessMiddleware
+from application.middleware.ProcessMiddleware import (
+    ProcessMiddleware,
+    sanitize_query_string,
+)
 from application.service.user.Model import UserModel
 
 
@@ -62,8 +63,8 @@ class PermissionMiddlewareTest(unittest.TestCase):
                 new_callable=AsyncMock,
             ) as redundant_check,
         ):
-            filter_user.return_value.values_list.return_value.first = AsyncMock(
-                return_value=False
+            filter_user.return_value.first = AsyncMock(
+                return_value=SimpleNamespace(is_disabled=False)
             )
             response = self.client.get(
                 "/protected", headers={"Authorization": "test-token"}
@@ -71,9 +72,6 @@ class PermissionMiddlewareTest(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         get_user_id.assert_awaited_once_with(token="test-token")
         filter_user.assert_called_once_with(id=7)
-        filter_user.return_value.values_list.assert_called_once_with(
-            "is_disabled", flat=True
-        )
         redundant_check.assert_not_awaited()
 
     def test_invalid_token_skips_database(self) -> None:
@@ -101,8 +99,8 @@ class PermissionMiddlewareTest(unittest.TestCase):
             ),
             patch.object(UserModel, "filter") as filter_user,
         ):
-            filter_user.return_value.values_list.return_value.first = AsyncMock(
-                return_value=True
+            filter_user.return_value.first = AsyncMock(
+                return_value=SimpleNamespace(is_disabled=True)
             )
             response = self.client.get(
                 "/protected", headers={"Authorization": "test-token"}
@@ -112,96 +110,68 @@ class PermissionMiddlewareTest(unittest.TestCase):
 
 
 class ProcessMiddlewareTest(unittest.IsolatedAsyncioTestCase):
-    """日志入队在响应对象准备好后执行，不影响已有响应后台任务。"""
+    """请求日志中间件对敏感请求体与查询参数进行脱敏。"""
 
-    async def test_enqueue_is_deferred_until_response_completion(self) -> None:
-        app = FastAPI()
-        app.state.task_pool = object()
-        request = Request(
-            {
-                "type": "http",
-                "method": "GET",
-                "path": "/ping",
-                "query_string": b"key=value",
-                "headers": [],
-                "client": ("127.0.0.1", 1234),
-                "app": app,
-            }
-        )
-        other_tasks: list[str] = []
-
-        async def existing_task() -> None:
-            other_tasks.append("existing")
-
-        async def call_next(_request: Request) -> PlainTextResponse:
-            return PlainTextResponse("ok", background=BackgroundTask(existing_task))
-
-        with patch(
-            "application.middleware.ProcessMiddleware.enqueue_task",
-            new_callable=AsyncMock,
-        ) as enqueue:
-            response = await ProcessMiddleware(app).dispatch(request, call_next)
-            enqueue.assert_not_awaited()
-            self.assertIn("x-request-id", response.headers)
-            await response.background()
-
-        enqueue.assert_awaited_once()
-        self.assertEqual(enqueue.await_args.args[1], "write_request_log")
-        self.assertEqual(other_tasks, ["existing"])
-
-    async def test_response_body_is_sent_before_slow_enqueue(self) -> None:
-        app = FastAPI()
-        app.state.task_pool = object()
-        app.add_middleware(ProcessMiddleware)
-
-        @app.get("/ping")
-        async def ping() -> dict[str, bool]:
-            return {"ok": True}
-
-        sent_body = asyncio.Event()
-        release_enqueue = asyncio.Event()
-        first_receive = True
-
-        async def receive() -> dict:
-            nonlocal first_receive
-            if first_receive:
-                first_receive = False
-                return {"type": "http.request", "body": b"", "more_body": False}
-            await asyncio.Future()
-
-        async def send(message: dict) -> None:
-            if message["type"] == "http.response.body" and not message.get(
-                "more_body", False
-            ):
-                sent_body.set()
-
-        async def slow_enqueue(*_args: object, **_kwargs: object) -> None:
-            await release_enqueue.wait()
-
+    @staticmethod
+    def build_request(
+        method: str, path: str, body: bytes = b"", content_type: str = "application/json"
+    ) -> Request:
+        headers = []
+        if content_type:
+            headers.append((b"content-type", content_type.encode()))
+        headers.append((b"content-length", str(len(body)).encode()))
         scope = {
             "type": "http",
-            "asgi": {"version": "3.0"},
-            "method": "GET",
-            "scheme": "http",
-            "path": "/ping",
-            "raw_path": b"/ping",
+            "method": method,
+            "path": path,
             "query_string": b"",
-            "headers": [],
+            "headers": headers,
             "client": ("127.0.0.1", 1234),
-            "server": ("testserver", 80),
         }
-        with patch(
-            "application.middleware.ProcessMiddleware.enqueue_task",
-            side_effect=slow_enqueue,
-        ) as enqueue:
-            task = asyncio.create_task(app(scope, receive, send))
-            try:
-                await asyncio.wait_for(sent_body.wait(), timeout=1)
-                self.assertFalse(task.done())
-                enqueue.assert_awaited_once()
-            finally:
-                release_enqueue.set()
-                await asyncio.wait_for(task, timeout=1)
+
+        async def receive() -> dict:
+            return {"type": "http.request", "body": body, "more_body": False}
+
+        return Request(scope, receive)
+
+    async def test_login_body_is_not_logged(self) -> None:
+        request = self.build_request(
+            "POST", "/user/login", b'{"username":"tester","password":"abc123"}'
+        )
+        self.assertIsNone(await ProcessMiddleware.get_request_body(request))
+
+    async def test_json_sensitive_fields_are_redacted(self) -> None:
+        request = self.build_request(
+            "POST",
+            "/order",
+            b'{"username":"tester","password":"abc123","nested":{"access_token":"t"},"items":[{"captcha":"1234"}]}',
+        )
+        body = await ProcessMiddleware.get_request_body(request)
+        self.assertNotIn("abc123", body)
+        self.assertNotIn('"t"', body)
+        self.assertNotIn("1234", body)
+        self.assertIn("***", body)
+
+    async def test_form_sensitive_fields_are_redacted(self) -> None:
+        request = self.build_request(
+            "POST",
+            "/order",
+            b"username=tester&password=abc123",
+            "application/x-www-form-urlencoded",
+        )
+        body = await ProcessMiddleware.get_request_body(request)
+        self.assertNotIn("abc123", body)
+        self.assertIn("password=%2A%2A%2A", body)
+
+    async def test_text_body_is_not_logged(self) -> None:
+        request = self.build_request("POST", "/order", b"plain secret", "text/plain")
+        self.assertIsNone(await ProcessMiddleware.get_request_body(request))
+
+    def test_query_sensitive_fields_are_redacted(self) -> None:
+        result = sanitize_query_string("page=1&token=abc&keyword=hello")
+        self.assertNotIn("abc", result)
+        self.assertIn("token=%2A%2A%2A", result)
+        self.assertIn("keyword=hello", result)
 
 
 if __name__ == "__main__":

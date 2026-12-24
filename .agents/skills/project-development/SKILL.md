@@ -19,14 +19,14 @@ description: 基于 fastapi-template 开发新系统、新业务模块或修改�
 
 | 需要实现的部分 | 优先参考 | 复用时注意 |
 | --- | --- | --- |
-| 完整业务纵向切片 | `application/service/user/` | 学习路由到业务逻辑、实体、模型、鉴权和后台的连接方式；不要复制其 SHA1/MD5 密码实现。 |
+| 完整业务纵向切片 | `application/service/user/` | 学习路由到业务逻辑、实体、模型、鉴权和后台的连接方式；密码哈希与登录限流已使用 bcrypt 和 Redis 计数，可直接复用。 |
 | 简单接口和业务编排 | `application/service/common/Controller.py`、`Logic.py` | Controller 保持薄，规则放 Logic；依赖外部服务的路径须针对新需求设计。 |
 | 业务模型和后台管理 | `application/service/system/Model.py`、`Admin.py` | 参考多模型、关联关系、字段描述和后台只读/展示写法；后台动作必须匹配新业务权限。 |
 | 统一响应、异常、认证 | `application/util/ResponseUtil.py`、`application/exception/BasicException.py`、`application/dependency/AuthDependency.py` | 通过项目已有封装保持 API 契约，不在业务代码里拼装另一套错误结构。 |
 | 单元/API 测试 | `tests/test_user.py`、`tests/test_common.py`、`tests/test_http_middleware.py` | 用小型 FastAPI 应用、依赖覆盖和 mock 隔离数据库、Redis、邮件等外部服务。 |
 | 异步通知与队列 | `application/util/WebSocketUtil.py`、`application/worker/` | 先确认消息语义、任务注册和生命周期；不能把所有后台工作都塞入队列。 |
 
-示例是结构参考，不代表每一行都正确或适合复制。特别是 `user/Util.py` 的哈希方案、`user/Admin.py` 的模拟文件上传地址和固定外链都是旧示例，不能用于新功能。鉴权、凭据、文件上传、支付和数据隔离要按新需求采用安全实现。
+示例是结构参考，不代表每一行都正确或适合复制。特别是 `user/Admin.py` 的模拟文件上传地址和固定外链都是旧示例，不能用于新功能。鉴权、凭据、文件上传、支付和数据隔离要按新需求采用安全实现。
 
 ## 项目结构与自动发现
 
