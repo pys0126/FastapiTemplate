@@ -456,6 +456,24 @@ Redis 可用于跨进程消息同步，适合多 worker 场景下的通知推送
 ./manage.sh web stop
 ```
 
+## 数据库迁移
+
+项目通过根目录 `migrate.sh` 和 `migration/migrations/` 目录管理数据库表结构变更。迁移文件命名为 `<版本号>_<名称>.sql`，回滚脚本为同名 `.down.sql`；执行记录保存在 `schema_migration` 表。
+
+```bash
+./migrate.sh new add_order_table   # 创建新的迁移文件
+./migrate.sh up                    # 执行所有待应用的迁移
+./migrate.sh status                # 查看迁移状态
+./migrate.sh down --steps 1        # 回滚最近的迁移（需要 .down.sql）
+./migrate.sh baseline              # 将现有迁移标记为已应用，不执行 SQL
+```
+
+`up` 按版本号升序执行，可用 `--target <版本号>` 只执行到指定版本。已应用过的迁移文件被修改时会拒绝继续执行，需要先核对数据库。MySQL 中的 DDL 会隐式提交事务，无法整体回滚，重要变更前请先备份数据。
+
+项目自带基线迁移 `migration/migrations/20261224000000_baseline.sql`，会创建内置的用户表和请求/响应日志表。已有数据库可执行 `./migrate.sh baseline` 标记为已应用，再通过 `new` 创建后续迁移。ReArq 任务记录表仍由 `MYSQL_AUTO_CREATE_TABLE` 控制，首次部署请提前建表或开启自动建表。
+
+迁移目录默认是 `migration/migrations/`，可通过 `.env` 或环境变量 `MIGRATION_DIR` 覆盖。
+
 ## 开发建议
 
 - 新业务优先按 `service/<module>/Controller.py`、`Logic.py`、`Model.py` 组织。
@@ -465,7 +483,7 @@ Redis 可用于跨进程消息同步，适合多 worker 场景下的通知推送
 - 业务错误优先使用 `BasicException` 和 `StatusCodeEnum`。
 - 涉及用户态的接口优先复用 `AuthDependency.py` 中的依赖。
 - 新增接口测试放在根目录 `tests/` 下，IDE 运行时将工作目录设置为项目根目录。
-- 生产环境建议关闭 `auto_create_table`，使用迁移工具或 SQL 管理表结构。
+- 生产环境建议关闭 `auto_create_table`，统一使用 `./migrate.sh` 管理表结构。
 
 ## 注意事项
 
